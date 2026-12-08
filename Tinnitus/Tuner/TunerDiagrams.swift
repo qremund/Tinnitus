@@ -17,8 +17,7 @@ struct TunerNotch: Identifiable {
     @MainActor
     static func all(for model: TunerModel, minimumWidthOctaves: Double) -> [TunerNotch] {
         func make(_ id: TunerModel.Selection, title: String, hz: Double, octaves: Double, ear: Ear, isOn: Bool, isUnsaved: Bool) -> TunerNotch {
-            let width = NotchDesign.notchWidth(matchedOctaves: octaves, minimumOctaves: minimumWidthOctaves)
-            let edges = PitchMatching.notchEdges(centerHz: hz, widthOctaves: width)
+            let edges = NotchDesign.band(for: NotchSpec(centerHz: hz, matchedWidthOctaves: octaves), minimumWidthOctaves: minimumWidthOctaves)
             return TunerNotch(id: id, title: title, centerHz: hz, ear: ear, low: edges.low, high: edges.high,
                               isOn: isOn, isUnsaved: isUnsaved, isSelected: id == model.selection)
         }

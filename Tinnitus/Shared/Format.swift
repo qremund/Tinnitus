@@ -31,7 +31,7 @@ enum Format {
     }
 
     /// One ear's notches for summaries, like "2.12 kHz to 4.24 kHz and 5.66 kHz to 6.73 kHz",
-    /// with overlapping notches merged. Each notch is twice its match's width (at most the width plus 1/2 octave), and at least
+    /// one per match, lowest first. Each notch is twice its match's width (at most the width plus 1/2 octave), and at least
     /// `minimumWidthOctaves`. "unfiltered" when that ear has no match.
     static func earNotch(_ notches: [NotchSpec], minimumWidthOctaves: Double) -> String {
         let bands = NotchDesign.bands(notches: notches, minimumWidthOctaves: minimumWidthOctaves)

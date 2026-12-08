@@ -11,7 +11,7 @@ final class NotchDesignTests: XCTestCase {
     func testOneOctaveNotchAt3kHz() {
         let notch = NotchDesign.forTinnitus(centerHz: 3000, widthOctaves: 1, sampleRate: sampleRate)
         let edges = PitchMatching.notchEdges(centerHz: 3000, widthOctaves: 1)
-        XCTAssertEqual(notch.count, 4)
+        XCTAssertEqual(notch.count, NotchDesign.sectionsPerNotch)
         XCTAssertLessThan(response(notch, 3000), -60)
         XCTAssertEqual(response(notch, edges.low), -3.01, accuracy: 0.05)
         XCTAssertEqual(response(notch, edges.high), -3.01, accuracy: 0.05)

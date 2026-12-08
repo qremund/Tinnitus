@@ -2,8 +2,19 @@ import Foundation
 
 /// Butterworth band-stop filters built from an analog prototype and the bilinear transform.
 public enum NotchDesign {
-    /// Order of the low-pass prototype. The band-stop is twice this (8th order, 4 biquads).
-    public static let prototypeOrder = 4
+    /// Order of the low-pass prototype. The band-stop is twice this (10th order), one biquad per prototype pole.
+    public static let prototypeOrder = 5
+
+    /// Biquads in one notch.
+    public static let sectionsPerNotch = prototypeOrder
+
+    /// Sample rate used to work out the bands the diagrams and summaries show. Playback uses the real rate,
+    /// which moves the edges of notches near the top of the range by a few hertz at most.
+    public static let displaySampleRate = 48_000.0
+
+    /// The span around a pure tone that gets the notch's full edge cut: a quarter tone either side, so a
+    /// pitch that drifts a little from the match stays deeply notched.
+    public static let pureToneSpanOctaves = 1.0 / 12
 
     /// Notch centered on the tinnitus pitch, `widthOctaves` wide between the -3 dB edges.
     public static func forTinnitus(centerHz: Double, widthOctaves: Double, sampleRate: Double) -> [BiquadCoefficients] {
@@ -11,7 +22,7 @@ public enum NotchDesign {
         return bandStop(lowHz: edges.low, highHz: edges.high, sampleRate: sampleRate)
     }
 
-    /// The most separate notches in one ear. Each is 4 biquads, so this bounds the work per sample.
+    /// The most separate notches in one ear. Each is `sectionsPerNotch` biquads, so this bounds the work per sample.
     public static let maxNotchesPerEar = 4
 
     /// The most a notch is wider than its matched sound. Wide matches stop here so the notch doesn't
@@ -22,7 +33,7 @@ public enum NotchDesign {
     /// when its pitch drifts a little from the match.
     public static let followMatchMinimumOctaves = 1.0 / 6
 
-    /// Notch width for a match: twice the matched width, so the band's own edges are cut about 24 dB
+    /// Notch width for a match: twice the matched width, so the band's own edges are cut about 30 dB
     /// and not just by the 3 dB at the filter's edges, but at most the matched width plus
     /// `widthMarginOctaves`. Never narrower than `minimumOctaves` (the width chosen on the Profile tab)
     /// or `followMatchMinimumOctaves`.
@@ -32,56 +43,97 @@ public enum NotchDesign {
         return max(minimumOctaves, followMatchMinimumOctaves, width)
     }
 
-    /// The bands removed for notches at `centersHz`, all `widthOctaves` wide, lowest first.
-    public static func bands(centersHz: [Double], widthOctaves: Double, maxBands: Int = maxNotchesPerEar) -> [(low: Double, high: Double)] {
-        bands(edges: centersHz.filter { $0 > 0 }.map { PitchMatching.notchEdges(centerHz: $0, widthOctaves: widthOctaves) }, maxBands: maxBands)
+    /// What one notch must do: cut the band from `low` to `high` at least as deeply as a notch of the
+    /// chosen width would with no frequency warping. `edgeRatio` is the prototype frequency at the band's
+    /// edges, so the cut there is 10 log10(1 + edgeRatio^(2N)) dB.
+    struct Target {
+        var low: Double
+        var high: Double
+        var edgeRatio: Double
     }
 
-    /// The bands removed for `notches`, each sized from its own matched width, lowest first.
-    public static func bands(notches: [NotchSpec], minimumWidthOctaves: Double, maxBands: Int = maxNotchesPerEar) -> [(low: Double, high: Double)] {
-        bands(edges: notches.filter { $0.centerHz > 0 }.map {
-            PitchMatching.notchEdges(centerHz: $0.centerHz, widthOctaves: notchWidth(matchedOctaves: $0.matchedWidthOctaves, minimumOctaves: minimumWidthOctaves))
-        }, maxBands: maxBands)
+    /// The target for one match: its matched band (a quarter tone either side of a pure tone), cut as deeply
+    /// at its edges as a notch `notchWidth` wide, centered in octaves, would cut them at a low pitch.
+    static func target(for notch: NotchSpec, minimumWidthOctaves: Double) -> Target {
+        let width = notchWidth(matchedOctaves: notch.matchedWidthOctaves, minimumOctaves: minimumWidthOctaves)
+        let span = notch.matchedWidthOctaves > 0 ? notch.matchedWidthOctaves : pureToneSpanOctaves
+        let band = PitchMatching.notchEdges(centerHz: notch.centerHz, widthOctaves: span)
+        let r = pow(2, width / 2)
+        let q = pow(2, span / 2)
+        return Target(low: band.low, high: band.high, edgeRatio: (r - 1 / r) * q / (q * q - 1))
     }
 
-    /// Notches that overlap merge into one wider band. If more than `maxBands` remain, the two closest
-    /// neighbors are joined until they fit, so every pitch stays notched.
-    static func bands(edges: [(low: Double, high: Double)], maxBands: Int) -> [(low: Double, high: Double)] {
-        var merged: [(low: Double, high: Double)] = []
-        for band in edges.sorted(by: { $0.low < $1.low }) {
-            if let last = merged.last, band.low <= last.high {
-                merged[merged.count - 1].high = max(last.high, band.high)
-            } else {
-                merged.append(band)
-            }
-        }
-        while merged.count > max(maxBands, 1) {
+    /// One target per match, lowest first. Matches that overlap keep notches of their own, which run in
+    /// series, so each keeps its full cut. Only when more than `maxBands` remain (a mono song carries both
+    /// ears' matches) are the two closest joined: the joined notch covers both matched bands and cuts their
+    /// outer edges as deeply as the deeper of the two, so every match inside keeps at least its own cut.
+    static func targets(notches: [NotchSpec], minimumWidthOctaves: Double, maxBands: Int) -> [Target] {
+        var targets = notches.filter { $0.centerHz > 0 }
+            .map { target(for: $0, minimumWidthOctaves: minimumWidthOctaves) }
+            .sorted { $0.low < $1.low }
+        while targets.count > max(maxBands, 1) {
             var closest = 0
             var smallestGap = Double.infinity
-            for i in 0..<(merged.count - 1) {
-                let gap = log2(merged[i + 1].low / merged[i].high)
+            for i in 0..<(targets.count - 1) {
+                let gap = log2(targets[i + 1].low / targets[i].high)
                 if gap < smallestGap {
                     smallestGap = gap
                     closest = i
                 }
             }
-            merged[closest].high = max(merged[closest].high, merged[closest + 1].high)
-            merged.remove(at: closest + 1)
+            let a = targets[closest], b = targets[closest + 1]
+            targets[closest] = Target(low: min(a.low, b.low), high: max(a.high, b.high), edgeRatio: max(a.edgeRatio, b.edgeRatio))
+            targets.remove(at: closest + 1)
         }
-        return merged
+        return targets
     }
 
-    /// Notches for every pitch in one ear, in series. Empty when there are no pitches.
-    public static func forTinnitus(centersHz: [Double], widthOctaves: Double, sampleRate: Double) -> [BiquadCoefficients] {
-        bands(centersHz: centersHz, widthOctaves: widthOctaves).flatMap {
-            bandStop(lowHz: $0.low, highHz: $0.high, sampleRate: sampleRate)
-        }
+    /// The analog design for a target, after prewarping: center w0^2 and bandwidth, in units of 2 fs tan(pi f / fs).
+    ///
+    /// The bilinear transform squeezes high frequencies, so a notch centered in hertz is lopsided once
+    /// digitized: shallow on its low side. Centering it on the matched band's prewarped edges instead cuts
+    /// both edges equally, at every pitch.
+    static func analog(_ target: Target, sampleRate: Double) -> (w0Squared: Double, bandwidth: Double) {
+        let maxHz = sampleRate * 0.45
+        let low = min(max(target.low, 10), maxHz * 0.99)
+        let high = min(max(target.high, low * 1.001), maxHz)
+        let k = 2 * sampleRate
+        let tLow = k * tan(Double.pi * low / sampleRate)
+        let tHigh = k * tan(Double.pi * high / sampleRate)
+        let w0Squared = tLow * tHigh
+        // The prototype frequency at either edge is B t / |t^2 - w0^2| = B tHigh / (tHigh^2 - w0^2).
+        let bandwidth = target.edgeRatio * (tHigh * tHigh - w0Squared) / tHigh
+        return (w0Squared, bandwidth)
     }
 
-    /// Notches for every match in one ear, each as wide as its match plus the margin. Empty when there are none.
-    public static func forTinnitus(notches: [NotchSpec], minimumWidthOctaves: Double, sampleRate: Double) -> [BiquadCoefficients] {
-        bands(notches: notches, minimumWidthOctaves: minimumWidthOctaves).flatMap {
-            bandStop(lowHz: $0.low, highHz: $0.high, sampleRate: sampleRate)
+    /// The -3 dB edges, in hertz, of the notch built for a target.
+    static func edges(_ target: Target, sampleRate: Double) -> (low: Double, high: Double) {
+        let (w0Squared, bandwidth) = analog(target, sampleRate: sampleRate)
+        let k = 2 * sampleRate
+        let omega1 = (-bandwidth + (bandwidth * bandwidth + 4 * w0Squared).squareRoot()) / 2
+        let omega2 = omega1 + bandwidth
+        return (sampleRate / Double.pi * atan(omega1 / k), sampleRate / Double.pi * atan(omega2 / k))
+    }
+
+    /// The bands removed for `notches`, each from its own match, lowest first: the -3 dB edges of the notches
+    /// that play at `sampleRate`. Notches may overlap.
+    public static func bands(notches: [NotchSpec], minimumWidthOctaves: Double, sampleRate: Double = displaySampleRate,
+                             maxBands: Int = maxNotchesPerEar) -> [(low: Double, high: Double)] {
+        targets(notches: notches, minimumWidthOctaves: minimumWidthOctaves, maxBands: maxBands)
+            .map { edges($0, sampleRate: sampleRate) }
+    }
+
+    /// The band one match's notch removes on its own.
+    public static func band(for notch: NotchSpec, minimumWidthOctaves: Double, sampleRate: Double = displaySampleRate) -> (low: Double, high: Double) {
+        edges(target(for: notch, minimumWidthOctaves: minimumWidthOctaves), sampleRate: sampleRate)
+    }
+
+    /// Notches for every match in one ear, in series, each from its own match. Empty when there are none.
+    public static func forTinnitus(notches: [NotchSpec], minimumWidthOctaves: Double, sampleRate: Double,
+                                   maxBands: Int = maxNotchesPerEar) -> [BiquadCoefficients] {
+        targets(notches: notches, minimumWidthOctaves: minimumWidthOctaves, maxBands: maxBands).flatMap {
+            let (w0Squared, bandwidth) = analog($0, sampleRate: sampleRate)
+            return bandStop(w0Squared: w0Squared, bandwidth: bandwidth, sampleRate: sampleRate)
         }
     }
 
@@ -95,28 +147,33 @@ public enum NotchDesign {
         let k = 2 * sampleRate
         let omega1 = k * tan(Double.pi * f1 / sampleRate)
         let omega2 = k * tan(Double.pi * f2 / sampleRate)
-        let w0Squared = omega1 * omega2
-        let bandwidth = omega2 - omega1
+        return bandStop(w0Squared: omega1 * omega2, bandwidth: omega2 - omega1, sampleRate: sampleRate)
+    }
 
+    /// Band-stop from its prewarped analog center (w0^2) and bandwidth, `prototypeOrder` biquads.
+    static func bandStop(w0Squared: Double, bandwidth: Double, sampleRate: Double) -> [BiquadCoefficients] {
+        let k = 2 * sampleRate
         // Each prototype pole p maps to the roots of s^2 - (B/p) s + w0^2. Taking the upper-half
-        // poles and pairing every root with its conjugate gives real second-order sections.
+        // poles and pairing every root with its conjugate gives real second-order sections. An odd
+        // order adds the real pole p = -1, whose quadratic s^2 + B s + w0^2 is a section by itself.
         var sections: [BiquadCoefficients] = []
-        for i in 1...(prototypeOrder / 2) {
+        for i in stride(from: 1, through: prototypeOrder / 2, by: 1) {
             let angle = Double.pi * Double(2 * i + prototypeOrder - 1) / Double(2 * prototypeOrder)
             let pole = Complex(re: cos(angle), im: sin(angle))
             let c = Complex(re: bandwidth, im: 0) / pole
             let disc = Complex.sqrt(c * c - Complex(re: 4 * w0Squared, im: 0))
             for root in [(c + disc) * 0.5, (c - disc) * 0.5] {
-                sections.append(bilinearSection(root: root, w0Squared: w0Squared, k: k))
+                sections.append(bilinearSection(a1: -2 * root.re, a0: root.magnitudeSquared, w0Squared: w0Squared, k: k))
             }
+        }
+        if prototypeOrder % 2 == 1 {
+            sections.append(bilinearSection(a1: bandwidth, a0: w0Squared, w0Squared: w0Squared, k: k))
         }
         return sections
     }
 
-    /// Digitizes H(s) = g (s^2 + w0^2) / ((s - r)(s - r*)), with g chosen for unity gain at DC.
-    private static func bilinearSection(root: Complex, w0Squared: Double, k: Double) -> BiquadCoefficients {
-        let a1 = -2 * root.re
-        let a0 = root.magnitudeSquared
+    /// Digitizes H(s) = g (s^2 + w0^2) / (s^2 + a1 s + a0), with g chosen for unity gain at DC.
+    private static func bilinearSection(a1: Double, a0: Double, w0Squared: Double, k: Double) -> BiquadCoefficients {
         let g = a0 / w0Squared
         let b2 = g
         let b0 = g * w0Squared

@@ -87,7 +87,7 @@ final class ReviewFixesTests: XCTestCase {
         // No sudden spike while the new notch fades in, and the tone is gone by the end.
         XCTAssertLessThan(x.map { abs($0) }.max()!, 1.5)
         XCTAssertLessThan(rms(x[(x.count * 3 / 4)...]), 0.001)
-        XCTAssertEqual(bank.activeSectionCount(channel: 0), 4) // One notch is four biquads.
+        XCTAssertEqual(bank.activeSectionCount(channel: 0), NotchDesign.sectionsPerNotch) // One notch.
     }
 
     func testBankToggleFadesToTheOriginal() {
@@ -119,7 +119,7 @@ final class ReviewFixesTests: XCTestCase {
         XCTAssertEqual(stereo.channels[1], pitches.notch(for: .right, widthOctaves: 1, sampleRate: sampleRate))
         let mono = LiveNotchProcessor.makeUpdate(.init(pitches: pitches, minimumWidthOctaves: 1), sampleRate: sampleRate, channelCount: 1)
         XCTAssertEqual(mono.channels.count, 1)
-        XCTAssertEqual(mono.channels[0].count, 8) // Both ears' notches.
+        XCTAssertEqual(mono.channels[0].count, 2 * NotchDesign.sectionsPerNotch) // Both ears' notches.
     }
 
     func testLiveProcessorPicksUpNewSettings() {
