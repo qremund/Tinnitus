@@ -109,8 +109,8 @@ struct MatchRow: View {
     let minimumWidthOctaves: Double
 
     var body: some View {
-        let width = NotchDesign.notchWidth(matchedOctaves: match.bandwidthOctaves, minimumOctaves: minimumWidthOctaves)
-        let edges = PitchMatching.notchEdges(centerHz: match.centerFrequencyHz, widthOctaves: width)
+        let edges = NotchDesign.band(for: NotchSpec(centerHz: match.centerFrequencyHz, matchedWidthOctaves: match.bandwidthOctaves),
+                                     minimumWidthOctaves: minimumWidthOctaves)
         VStack(spacing: 6) {
             HStack(spacing: 0) {
                 tile(match.ear.shortTitle, color: MatchPalette.ear(match.ear)).frame(width: 64)

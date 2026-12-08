@@ -9,8 +9,8 @@ import Foundation
 /// Use: `setTarget` for each channel, then `commit()`. Per block, call `process` for every channel and
 /// then `advance` once, or use `process(left:right:frameCount:)` for stereo.
 public final class NotchFilterBank {
-    /// The most sections one channel can hold: four notches of four biquads each.
-    public static let maxSections = NotchDesign.maxNotchesPerEar * 4
+    /// The most sections one channel can hold: four notches of `NotchDesign.sectionsPerNotch` biquads each.
+    public static let maxSections = NotchDesign.maxNotchesPerEar * NotchDesign.sectionsPerNotch
     public static let crossfadeSeconds = 0.1
     public static let toggleSeconds = 0.3
 

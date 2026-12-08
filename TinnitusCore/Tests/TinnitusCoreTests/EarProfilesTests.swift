@@ -89,9 +89,10 @@ final class EarProfilesTests: XCTestCase {
         hiss.bandwidthOctaves = 1
         let pitches = EarProfiles.combining([hiss], sameForBothEars: false).pitches
         XCTAssertEqual(pitches.leftNotches, [NotchSpec(centerHz: 4000, matchedWidthOctaves: 1)])
-        // A 1-octave hiss gets a 1.5-octave notch, wider than the 1/2-octave minimum.
+        // A 1-octave hiss gets a 1.5-octave notch, wider than the 1/2-octave minimum. At 4 kHz the notch is
+        // centered on the warped band, which trims about a hundredth of an octave.
         let band = NotchDesign.bands(notches: pitches.leftNotches, minimumWidthOctaves: 0.5)
-        XCTAssertEqual(log2(band[0].high / band[0].low), 1.5, accuracy: 1e-9)
+        XCTAssertEqual(log2(band[0].high / band[0].low), 1.5, accuracy: 0.02)
     }
 
     func testOldSavedMatchesWithoutVolumeStillLoad() throws {

@@ -94,22 +94,27 @@ final class NotchProcessorTests: XCTestCase {
         XCTAssertLessThan(rmsAfter(3000), 0.001)
         XCTAssertLessThan(rmsAfter(6000), 0.001)
         XCTAssertGreaterThan(rmsAfter(4243), 0.4)
-        XCTAssertEqual(processor.channels[0].sections.count, 8)
+        XCTAssertEqual(processor.channels[0].sections.count, 2 * NotchDesign.sectionsPerNotch)
         XCTAssertTrue(processor.channels[1].sections.isEmpty)
     }
 
-    func testOverlappingNotchesMerge() {
-        let bands = NotchDesign.bands(centersHz: [3000, 3300, 8000], widthOctaves: 0.5)
-        XCTAssertEqual(bands.count, 2)
-        XCTAssertEqual(bands[0].low, 3000 * pow(2, -0.25), accuracy: 0.01)
-        XCTAssertEqual(bands[0].high, 3300 * pow(2, 0.25), accuracy: 0.01)
+    func testOverlappingNotchesKeepTheirOwnBands() {
+        let notches = [NotchSpec(centerHz: 3000), NotchSpec(centerHz: 3300), NotchSpec(centerHz: 8000)]
+        let bands = NotchDesign.bands(notches: notches, minimumWidthOctaves: 0.5, sampleRate: sampleRate)
+        XCTAssertEqual(bands.count, 3)
+        XCTAssertLessThan(bands[0].low, 3000)
+        XCTAssertGreaterThan(bands[1].high, 3300)
+        XCTAssertEqual(NotchDesign.forTinnitus(notches: notches, minimumWidthOctaves: 0.5, sampleRate: sampleRate).count,
+                       3 * NotchDesign.sectionsPerNotch)
     }
 
     func testTooManyNotchesJoinTheClosestNeighbors() {
-        let bands = NotchDesign.bands(centersHz: [500, 1000, 2000, 2500, 8000, 16000], widthOctaves: 0.1, maxBands: 4)
+        let centers = [500.0, 1000, 2000, 2500, 8000, 16000]
+        let bands = NotchDesign.bands(notches: centers.map { NotchSpec(centerHz: $0) }, minimumWidthOctaves: 0.1,
+                                      sampleRate: sampleRate, maxBands: 4)
         XCTAssertEqual(bands.count, 4)
         // Six notches become four, and every pitch stays inside a band.
-        for center in [500.0, 1000, 2000, 2500, 8000, 16000] {
+        for center in centers {
             XCTAssertTrue(bands.contains { $0.low <= center && center <= $0.high }, "\(center) not notched")
         }
     }

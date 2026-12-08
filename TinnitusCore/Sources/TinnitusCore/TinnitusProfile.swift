@@ -215,12 +215,12 @@ public struct EarPitches: Equatable, Hashable, Sendable {
     }
 
     /// Band-stop coefficients for one side, empty when that side is unfiltered. Each notch is as wide as
-    /// its matched sound plus a margin, and at least `widthOctaves`. Overlapping notches merge.
+    /// its matched sound plus a margin, and at least `widthOctaves`. Overlapping notches each keep their own.
     public func notch(for ear: Ear, widthOctaves: Double, sampleRate: Double) -> [BiquadCoefficients] {
         NotchDesign.forTinnitus(notches: notches(for: ear), minimumWidthOctaves: widthOctaves, sampleRate: sampleRate)
     }
 
-    /// Band-stop coefficients for both ears' notches together.
+    /// Band-stop coefficients for both ears' notches together. More than four join the closest pairs.
     public func combinedNotch(widthOctaves: Double, sampleRate: Double) -> [BiquadCoefficients] {
         NotchDesign.forTinnitus(notches: allNotches, minimumWidthOctaves: widthOctaves, sampleRate: sampleRate)
     }
