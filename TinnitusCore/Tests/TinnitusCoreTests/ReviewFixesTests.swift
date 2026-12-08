@@ -119,7 +119,7 @@ final class ReviewFixesTests: XCTestCase {
         XCTAssertEqual(stereo.channels[1], pitches.notch(for: .right, widthOctaves: 1, sampleRate: sampleRate))
         let mono = LiveNotchProcessor.makeUpdate(.init(pitches: pitches, minimumWidthOctaves: 1), sampleRate: sampleRate, channelCount: 1)
         XCTAssertEqual(mono.channels.count, 1)
-        XCTAssertEqual(mono.channels[0].count, 8) // Both ears' notches.
+        XCTAssertEqual(mono.channels[0].count, 2 * NotchDesign.sectionsPerNotch) // Both ears' notches.
     }
 
     func testLiveProcessorPicksUpNewSettings() {
